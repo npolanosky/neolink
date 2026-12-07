@@ -719,8 +719,11 @@ pub struct Preset {
     /// The preset name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Command: Known values: `"toPos"` and `"setPos"`
-    pub command: String,
+    /// Command: Known values: `"toPos"` and `"setPos"`. The preset list a
+    /// camera returns (e.g. the E1) contains only `id` and `name` per entry,
+    /// so this is absent on list responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 /// A list of battery infos. This message is sent from the camera as
@@ -1969,6 +1972,55 @@ pub struct EventAlarmType {
 /// Convience function to return the xml version used throughout the library
 pub fn xml_ver() -> String {
     "1.1".to_string()
+}
+
+#[test]
+fn test_ptz_preset_list_deser() {
+    // Preset list response from an E1 (fw v3.0.0.2356): entries carry only
+    // `id` and `name`, no `command`. This used to fail with
+    // "missing field `command`", which also tore down the camera session.
+    let sample = indoc!(
+        r#"
+        <?xml version="1.0" encoding="UTF-8" ?>
+        <body>
+        <PtzPreset version="1.1">
+        <channelId>0</channelId>
+        <presetList>
+        <preset>
+        <id>0</id>
+        <name>Home</name>
+        </preset>
+        </presetList>
+        </PtzPreset>
+        </body>"#
+    );
+    let b: BcXml = quick_xml::de::from_str(sample).unwrap();
+    let list = &b.ptz_preset.as_ref().unwrap().preset_list;
+    assert_eq!(list.preset.len(), 1);
+    assert_eq!(list.preset[0].id, 0);
+    assert_eq!(list.preset[0].name.as_deref(), Some("Home"));
+    assert_eq!(list.preset[0].command, None);
+
+    // The request shape (id + command, no name) must still parse
+    let sample = indoc!(
+        r#"
+        <?xml version="1.0" encoding="UTF-8" ?>
+        <body>
+        <PtzPreset version="1.1">
+        <channelId>0</channelId>
+        <presetList>
+        <preset>
+        <id>1</id>
+        <command>toPos</command>
+        </preset>
+        </presetList>
+        </PtzPreset>
+        </body>"#
+    );
+    let b: BcXml = quick_xml::de::from_str(sample).unwrap();
+    let p = &b.ptz_preset.unwrap().preset_list.preset[0];
+    assert_eq!(p.name, None);
+    assert_eq!(p.command.as_deref(), Some("toPos"));
 }
 
 #[test]
